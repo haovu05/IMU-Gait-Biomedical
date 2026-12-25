@@ -1,0 +1,18 @@
+# PlatformIO build artifacts (very large, regenerated automatically)
+firmware/.pio/
+.pio/
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Exported session logs
+*.csv
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

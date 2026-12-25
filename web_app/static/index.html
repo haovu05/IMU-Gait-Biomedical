@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IMU Gait Lab — Đo Vận Tốc, Tần Số Bước &amp; Exergaming</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <!-- 100% Offline Local Vendor Libraries (No CDN) -->
+  <script src="/static/vendor/chart.umd.min.js" defer></script>
+  <script src="/static/vendor/three.min.js" defer></script>
+  <script src="/static/js/audio.js" defer></script>
+  <script src="/static/js/dashboard.js" defer></script>
+  <script src="/static/js/penalty.js" defer></script>
+  <script src="/static/js/runner.js" defer></script>
+  <script src="/static/js/app.js" defer></script>
+</head>
+<body>
+  <!-- ========================================================
+       TOP NAVIGATION BAR
+       ======================================================== -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">IMU</div>
+      <div class="brand-text">
+        <div class="brand-title">GAIT BIOMED LAB</div>
+        <div class="brand-sub">ESP32-C3 • MPU6050 Ankle Telemetry</div>
+      </div>
+    </div>
+
+    <nav class="tab-nav" role="tablist">
+      <button class="tab-btn active" data-tab="dashboard" role="tab">
+        <span class="tab-icon">📊</span> Đo lường Y sinh
+      </button>
+      <button class="tab-btn" data-tab="penalty" role="tab">
+        <span class="tab-icon">⚽</span> Penalty Showdown 3D
+      </button>
+      <button class="tab-btn" data-tab="runner" role="tab">
+        <span class="tab-icon">🏃</span> Gait Runner 2.5D
+      </button>
+    </nav>
+
+    <div class="topbar-controls">
+      <!-- Connection Status Pills -->
+      <div class="status-group">
+        <span id="pill-esp" class="status-pill offline" title="Trạng thái nhận gói UDP từ ESP32-C3">
+          <span class="dot"></span> ESP32: Chờ
+        </span>
+        <span id="pill-mpu" class="status-pill offline" title="Trạng thái cảm biến MPU6050 (SDA=3, SCL=1)">
+          <span class="dot"></span> MPU6050: --
+        </span>
+      </div>
+
+      <!-- Source Toggle: Real IMU vs Keyboard Mock -->
+      <div class="segmented" title="Chuyển giữa cảm biến thật và giả lập bàn phím">
+        <button id="btn-source-real" class="seg-btn active">IMU Thật</button>
+        <button id="btn-source-mock" class="seg-btn">Mock Phím</button>
+      </div>
+
+      <!-- Gait Mode Toggle: WALK vs INPLACE -->
+      <div class="segmented" title="Đi bộ thật (ZUPT) hoặc Demo giậm chân tại chỗ">
+        <button id="btn-mode-walk" class="seg-btn active">Đi bộ thật</button>
+        <button id="btn-mode-inplace" class="seg-btn">Demo tại chỗ</button>
+      </div>
+
+      <!-- Audio Mute Toggle -->
+      <button id="btn-sound" class="icon-btn active" title="Bật / Tắt âm thanh tổng hợp">🔊</button>
+    </div>
+  </header>
+
+  <!-- Calibration / Mock Banner -->
+  <div id="global-banner" class="global-banner hidden"></div>
+
+  <!-- ========================================================
+       MAIN CONTENT AREA (3 TABS)
+       ======================================================== -->
+  <main class="main-wrap">
+    <!-- ==================== TAB 1: BIOMEDICAL DASHBOARD ==================== -->
+    <section id="tab-dashboard" class="tab-panel active">
+      <!-- Large Projector-Friendly KPI Cards -->
+      <div class="kpi-grid">
+        <div class="kpi-card accent-cyan">
+          <div class="kpi-label">VẬN TỐC BƯỚC</div>
+          <div class="kpi-main">
+            <span id="kpi-v-ms" class="kpi-value">0.00</span>
+            <span class="kpi-unit">m/s</span>
+          </div>
+          <div class="kpi-sub">
+            <span id="kpi-v-kmh">0.0</span> km/h &nbsp;•&nbsp; K = <span id="kpi-k-badge">1.00</span>
+          </div>
+        </div>
+
+        <div class="kpi-card accent-emerald">
+          <div class="kpi-label">TẦN SỐ BƯỚC (CADENCE)</div>
+          <div class="kpi-main">
+            <span id="kpi-spm" class="kpi-value">0.0</span>
+            <span class="kpi-unit">SPM</span>
+          </div>
+          <div class="kpi-sub">
+            <span id="kpi-hz">0.00</span> Hz (bước/giây)
+          </div>
+        </div>
+
+        <div class="kpi-card accent-amber">
+          <div class="kpi-label">TỔNG SỐ BƯỚC &amp; SẢI CHÂN</div>
+          <div class="kpi-main">
+            <span id="kpi-steps" class="kpi-value">0</span>
+            <span class="kpi-unit">bước</span>
+          </div>
+          <div class="kpi-sub">
+            Sải TB: <strong id="kpi-stride">0.00</strong> m
+          </div>
+        </div>
+
+        <div class="kpi-card accent-purple">
+          <div class="kpi-label">PHA CHÂN THỜI GIAN THỰC</div>
+          <div class="phase-indicator">
+            <div id="phase-badge" class="phase-badge stance">STANCE — CHẠM ĐẤT</div>
+          </div>
+          <div class="kpi-sub phase-raw">
+            ||a||: <span id="kpi-amag">1.00</span> g &nbsp;•&nbsp; |ω|: <span id="kpi-gmag">0</span> °/s
+          </div>
+        </div>
+      </div>
+
+      <!-- Control Bar -->
+      <div class="control-bar">
+        <div class="ctrl-group">
+          <button id="btn-calib" class="btn btn-primary">🎯 Hiệu chuẩn (Calib)</button>
+          <button id="btn-reset" class="btn btn-secondary">🔄 Reset bước</button>
+          <button id="btn-mock-autowalk" class="btn btn-outline hidden" title="Bật/tắt bước đi mẫu tự động trong Mock Mode">
+            ▶ Chạy bước mẫu (Mock)
+          </button>
+        </div>
+
+        <div class="ctrl-group calib-k-box">
+          <label for="input-k-num">Hệ số hiệu chỉnh K:</label>
+          <input id="input-k-range" type="range" min="0.50" max="2.00" step="0.01" value="1.00" />
+          <input id="input-k-num" type="number" min="0.10" max="5.00" step="0.01" value="1.00" />
+        </div>
+
+        <div class="ctrl-group">
+          <button id="btn-record" class="btn btn-emerald">⏺ Bắt đầu ghi CSV</button>
+          <button id="btn-export-csv" class="btn btn-secondary" disabled>⬇ Xuất CSV (<span id="rec-count">0</span>)</button>
+        </div>
+      </div>
+
+      <!-- Realtime Charts (5-second window) -->
+      <div class="charts-grid">
+        <div class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3>Gia tốc 3 trục &amp; Độ lớn ||a|| (g)</h3>
+              <span class="chart-hint">Vùng nền xanh lá biểu thị pha chạm đất đứng yên ZUPT (STANCE)</span>
+            </div>
+            <div class="chart-legend-mini">
+              <span class="lg lg-ax">ax</span>
+              <span class="lg lg-ay">ay</span>
+              <span class="lg lg-az">az</span>
+              <span class="lg lg-amag">||a||</span>
+              <span class="lg lg-zupt">ZUPT</span>
+            </div>
+          </div>
+          <div class="chart-canvas-wrap">
+            <canvas id="chart-accel"></canvas>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3>Vận tốc bước (m/s) &amp; Tần số bước (SPM)</h3>
+              <span class="chart-hint">Cửa sổ trượt 5 giây gần nhất (50 Hz)</span>
+            </div>
+            <div class="chart-legend-mini">
+              <span class="lg lg-v">Vận tốc (m/s)</span>
+              <span class="lg lg-spm">Tần số (SPM)</span>
+            </div>
+          </div>
+          <div class="chart-canvas-wrap">
+            <canvas id="chart-gait"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div id="dash-mock-hint" class="mock-footer hidden">
+        <strong>Mẹo Mock Mode:</strong> Gõ nhịp phím <kbd>D</kbd> hoặc <kbd>W</kbd> liên tục để mô phỏng bước chân (hoặc bấm <em>Chạy bước mẫu</em>), nhấn <kbd>Space</kbd> để tạo gai nhảy.
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: PENALTY SHOWDOWN 3D ==================== -->
+    <section id="tab-penalty" class="tab-panel">
+      <div class="game-toolbar">
+        <div class="toolbar-left">
+          <div class="setting-item">
+            <label>Độ khó Thủ môn:</label>
+            <select id="pen-difficulty">
+              <option value="easy">Dễ</option>
+              <option value="medium" selected>Vừa</option>
+              <option value="hard">Khó</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label>Chân đeo:</label>
+            <div class="segmented small">
+              <button id="pen-leg-right" class="seg-btn active">Phải</button>
+              <button id="pen-leg-left" class="seg-btn">Trái</button>
+            </div>
+          </div>
+          <button id="pen-invert-btn" class="btn btn-secondary small">⇄ Đảo chiều hướng: Tắt</button>
+        </div>
+
+        <div class="toolbar-right">
+          <button id="pen-restart-btn" class="btn btn-primary small">🔄 Trận mới (5 lượt)</button>
+        </div>
+      </div>
+
+      <div class="game-stage-wrap" id="penalty-stage-wrap">
+        <canvas id="penalty-canvas"></canvas>
+
+        <!-- HUD Top: Scoreboard & Shot Dots -->
+        <div class="pen-hud-top">
+          <div class="pen-scoreboard">
+            <div class="pen-score-label">TỶ SỐ</div>
+            <div class="pen-score-val"><span id="pen-goals">0</span> / <span id="pen-total">5</span></div>
+          </div>
+          <div class="pen-dots" id="pen-dots">
+            <span class="pen-dot current">1</span>
+            <span class="pen-dot">2</span>
+            <span class="pen-dot">3</span>
+            <span class="pen-dot">4</span>
+            <span class="pen-dot">5</span>
+          </div>
+          <div class="pen-speed-box">
+            <div class="pen-score-label">CÚ SÚT GẦN NHẤT</div>
+            <div class="pen-speed-val"><span id="pen-last-kmh">--</span> km/h</div>
+          </div>
+        </div>
+
+        <!-- HUD Bottom: Power Gauge + Runup Combo + Aim Indicator -->
+        <div class="pen-hud-bottom">
+          <div class="pen-gauge-card">
+            <div class="gauge-head">
+              <span>NẠP LỰC / LẤY ĐÀ</span>
+              <span id="pen-combo-text" class="combo-pill">Combo x1.0</span>
+            </div>
+            <div class="power-bar-track">
+              <div class="power-zone-sweet" title="Vùng lực chuẩn"></div>
+              <div class="power-zone-over" title="Quá lực dễ vọt xà"></div>
+              <div id="pen-power-fill" class="power-bar-fill"></div>
+            </div>
+            <div class="gauge-foot">
+              <span id="pen-phase-hint">Giậm bước nạp lực (hoặc vung chân sút ngay!)</span>
+              <span id="pen-aim-label">Hướng: GIỮA</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Arcade Floating Callout (GOAL / SAVE / POST) -->
+        <div id="pen-banner" class="arcade-banner hidden">GOAL!</div>
+
+        <!-- Mock Key Help Overlay -->
+        <div id="pen-mock-help" class="game-key-help hidden">
+          <span><kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> Chỉnh hướng</span>
+          <span><kbd>M</kbd> Giậm lấy đà</span>
+          <span>Giữ &amp; thả <kbd>Space</kbd> Sút bóng</span>
+        </div>
+
+        <!-- End of Match Summary Modal -->
+        <div id="pen-summary" class="game-modal hidden">
+          <div class="modal-card">
+            <div class="modal-badge">KẾT THÚC LOẠT SÚT LUÂN LƯU</div>
+            <h2 id="pen-sum-title">CHIẾN THẮNG ẤN TƯỢNG!</h2>
+            <div class="modal-stats">
+              <div class="mstat">
+                <div class="mstat-label">TỶ SỐ</div>
+                <div class="mstat-val accent-emerald" id="pen-sum-score">4 / 5</div>
+              </div>
+              <div class="mstat">
+                <div class="mstat-label">CÚ SÚT MẠNH NHẤT</div>
+                <div class="mstat-val accent-amber"><span id="pen-sum-maxkmh">0</span> km/h</div>
+              </div>
+            </div>
+            <div id="pen-sum-history" class="sum-history"></div>
+            <div class="modal-actions">
+              <button id="pen-play-again" class="btn btn-primary">⚽ Chơi lại</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: GAIT RUNNER 2.5D ==================== -->
+    <section id="tab-runner" class="tab-panel">
+      <div class="game-toolbar">
+        <div class="toolbar-left">
+          <div class="setting-item">
+            <label>Vùng Nhịp Vàng (SPM):</label>
+            <input id="run-min-spm" type="number" min="50" max="170" value="95" class="num-mini" />
+            <span>–</span>
+            <input id="run-max-spm" type="number" min="60" max="200" value="115" class="num-mini" />
+          </div>
+          <div class="setting-item">
+            <label class="check-label">
+              <input id="run-auto-stages" type="checkbox" checked />
+              Tự chuyển 3 chặng (30s/chặng)
+            </label>
+          </div>
+        </div>
+
+        <div class="toolbar-right">
+          <button id="run-start-btn" class="btn btn-emerald small">▶ Bắt đầu chạy</button>
+          <button id="run-stop-btn" class="btn btn-secondary small" disabled>⏹ Kết thúc &amp; Báo cáo</button>
+        </div>
+      </div>
+
+      <div class="game-stage-wrap" id="runner-stage-wrap">
+        <canvas id="runner-canvas"></canvas>
+
+        <!-- Runner Top HUD -->
+        <div class="run-hud-top">
+          <div class="run-stat-pill">
+            <span class="lbl">ĐIỂM</span>
+            <span id="run-score" class="val">0</span>
+            <span id="run-mult" class="mult-badge">x1</span>
+          </div>
+
+          <div class="run-stage-pill">
+            <div id="run-stage-name" class="stage-name">CHẶNG 1: KHỞI ĐỘNG</div>
+            <div class="stage-sub">Mục tiêu: <strong id="run-target-text">80 – 100 SPM</strong> • <span id="run-timer">00:00</span></div>
+          </div>
+
+          <div class="run-hearts-pill">
+            <div id="run-hearts" class="hearts">❤️❤️❤️</div>
+            <div class="energy-track" title="Thanh Năng Lượng Phục Hồi">
+              <div id="run-energy-fill" class="energy-fill" style="width:100%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Golden Cadence Zone HUD -->
+        <div class="run-cadence-hud">
+          <div class="cadence-head">
+            <span>VÙNG NHỊP VÀNG: <strong id="run-cur-spm">0</strong> SPM • <strong id="run-cur-v">0.00</strong> m/s</span>
+            <span id="run-aura-status" class="aura-badge">Chưa kích hoạt hào quang</span>
+          </div>
+          <div class="cadence-bar">
+            <div id="run-zone-green" class="cadence-green-zone"></div>
+            <div id="run-needle" class="cadence-needle"></div>
+          </div>
+          <div class="cadence-scale">
+            <span>40</span><span>80</span><span>100</span><span>120</span><span>160</span>
+          </div>
+        </div>
+
+        <!-- Stage Callout Banner -->
+        <div id="run-banner" class="arcade-banner hidden">CHẶNG 2: ĐI BỘ NHANH!</div>
+
+        <!-- Start Overlay -->
+        <div id="run-start-overlay" class="game-modal">
+          <div class="modal-card">
+            <div class="modal-badge">EXERGAMING PHỤC HỒI CHỨC NĂNG</div>
+            <h2>GAIT RUNNER: NHỊP BƯỚC Y SINH</h2>
+            <p class="modal-desc">
+              Duy trì nhịp bước ổn định trong <strong>Vùng Nhịp Vàng</strong> liên tục 3 giây để kích hoạt hào quang x2/x3 điểm.
+              Nhấc cao gối / đá nhanh để <strong>nhảy qua cọc năng lượng</strong> và thu thập cầu điểm!
+            </p>
+            <div class="modal-actions">
+              <button id="run-overlay-start" class="btn btn-emerald">🏃 Bắt đầu phiên tập</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- End Mini Biomedical Report Modal -->
+        <div id="run-summary" class="game-modal hidden">
+          <div class="modal-card wide">
+            <div class="modal-badge">BÁO CÁO Y SINH PHIÊN TẬP</div>
+            <h2 id="run-sum-title">HOÀN THÀNH PHIÊN TẬP!</h2>
+            <div class="modal-stats grid-4">
+              <div class="mstat">
+                <div class="mstat-label">ĐIỂM SỐ / KỶ LỤC</div>
+                <div class="mstat-val accent-cyan"><span id="run-sum-score">0</span> <small>/ <span id="run-sum-best">0</span></small></div>
+              </div>
+              <div class="mstat">
+                <div class="mstat-label">VẬN TỐC TB</div>
+                <div class="mstat-val accent-emerald"><span id="run-sum-v">0.00</span> m/s</div>
+              </div>
+              <div class="mstat">
+                <div class="mstat-label">TẦN SỐ BƯỚC TB</div>
+                <div class="mstat-val accent-amber"><span id="run-sum-spm">0.0</span> SPM</div>
+              </div>
+              <div class="mstat">
+                <div class="mstat-label">ĐÚNG NHỊP VÀNG</div>
+                <div class="mstat-val accent-purple"><span id="run-sum-zone">0</span>%</div>
+              </div>
+            </div>
+            <div class="modal-actions">
+              <button id="run-export-csv" class="btn btn-secondary">⬇ Xuất CSV phiên tập</button>
+              <button id="run-play-again" class="btn btn-emerald">🔄 Chơi lại</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mock Key Help -->
+        <div id="run-mock-help" class="game-key-help hidden">
+          <span>Gõ nhịp <kbd>D</kbd> / <kbd>W</kbd> liên tục để bước</span>
+          <span><kbd>Space</kbd> / <kbd>↑</kbd> Nhảy qua rào</span>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
